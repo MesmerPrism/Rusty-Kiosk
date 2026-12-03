@@ -8,8 +8,8 @@ android {
     applicationId = "io.github.mesmerprism.queststatusaudioexample"
     minSdk = 31
     targetSdk = 34
-    versionCode = 3
-    versionName = "0.3"
+    versionCode = 4
+    versionName = "0.4"
   }
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_17

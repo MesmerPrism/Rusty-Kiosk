@@ -5,7 +5,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 
-/** Wearer-session effect journal. Only the authenticated gateway may call it. */
+/** Effect journal owned by one companion session. */
 final class CompanionProtocol {
     static final int ID_LENGTH = 16;
     static final int IDLE = 0;

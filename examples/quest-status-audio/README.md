@@ -44,10 +44,38 @@ to revoke all its saved enrollments.
 The page's **Facilitator guide** can display a QR link to the HTTPS page.
 The QR contains only the page URL. Each browser enrolls on its own.
 
+## Developer CLI
+
+The debug APK includes a typed operator interface for the authorized ADB
+shell. Use the same hardware serial on USB and Wi-Fi, with the connected
+ADB address supplied separately for Wi-Fi. Each command verifies that
+the selected transport belongs to that headset. The release APK omits
+this interface.
+
+```powershell
+python examples/quest-status-audio/tools/companion_cli.py --adb <adb-path> --serial <hardware-serial> pregrant
+python examples/quest-status-audio/tools/companion_cli.py --adb <adb-path> --serial <hardware-serial> start
+python examples/quest-status-audio/tools/companion_cli.py --adb <adb-path> --serial <hardware-serial> status
+```
+
+Use `--transport <ip:port>` before the command when working over Wi-Fi ADB.
+Run `--help` for install, launch, start, status, playback, receipt lookup,
+pairing, revocation and stop. `pregrant` applies only Nearby Devices and
+notifications to the standalone developer APK and checks each grant. It
+requires an already authorized ADB connection.
+
+Use `pairing-status` to see the live prompt and approve only the matching
+pairing ID and digits. The browser still verifies and approves its side
+of the same attempt. The CLI's `identify` and `stop-playback` return the
+exact request ID. Use `receipt` with that ID if a reply is lost. Use
+`forget-browser` with the exact enrolled controller ID for test cleanup.
+`forget-browsers --all` revokes every enrollment. For
+device-level keep-awake, use QFM's separate [watchdog CLI](https://github.com/MesmerPrism/QuestIonAble-File-Manager/tree/bda27c5f753ca62624ed206286e4473d4ea83211/helpers/quest-proximity-watchdog).
+
 ## Behavior and authority
 
-- The wearer starts the foreground session. It expires after 15 minutes
-  and requires a new wearer start after process death or reboot. Stop or
+- The wearer starts the foreground session from the app. It expires after
+  15 minutes and requires a new start after process death or reboot. Stop or
   expiry closes the listener and stops playback. Enrollment persists across
   sessions.
 - Bluetooth reads public installation identity and the LAN address. The
@@ -80,11 +108,19 @@ The 0.3 debug example passed button confirmation, reload reconnect,
 reconnect after stopping and restarting the headset session, and audible
 playback on a Quest 3S with Windows Edge at the development origin. Edge
 received the early Stop receipt while the wearer was in another immersive
-app. The mobile HTTPS trial and headset-side revocation remain separate
+app. Mobile HTTPS and revocation from the headset UI remain separate
 hardware checks.
 
-The debug APK is a standalone developer-sideload example. A release-signed
-package with the same narrow permission and network scope can be considered
-for a Meta test channel or SideQuest after device qualification and review.
-Launcher Lite has its own Store build.
+On a Quest 2, the 0.4 debug APK was installed by the CLI over authorized
+Wi-Fi ADB. The CLI verified its three permission grants and exercised
+start, status, pairing approval and rejection, Play, Stop, receipt lookup,
+restart and selective revocation. An existing Edge enrollment reconnected
+after a CLI restart. A separate automated client exercised the pairing
+protocol over LAN and removed only its own enrollment at cleanup.
+
+The debug APK is a standalone developer-sideload example with its ADB
+operator interface. A release-signed package with the same narrow
+permission and network scope can be considered for a Meta test channel
+or SideQuest after device qualification and review. Launcher Lite has its
+own Store build.
 [Utility distribution guide](../../docs/UTILITY_DISTRIBUTION.md)

@@ -116,6 +116,23 @@ final class CompanionGateway implements AutoCloseable {
         return !members.isEmpty();
     }
 
+    boolean revokeEnrollment(String controller) throws JSONException {
+        requireLive();
+        if (!CompanionRequestAuth.isHex(controller, 32)) {
+            throw new IllegalArgumentException("Invalid controller identity");
+        }
+        return removeEnrollment(controller);
+    }
+
+    private boolean removeEnrollment(String controller) throws JSONException {
+        if (!members.containsKey(controller)) return false;
+        Map<String, String> next = new LinkedHashMap<>(members);
+        next.remove(controller);
+        persist(next);
+        authenticated.remove(controller);
+        return true;
+    }
+
     void revokeAll() {
         checkOwner();
         if (!started) throw new IllegalStateException("Gateway unavailable");
@@ -170,10 +187,7 @@ final class CompanionGateway implements AutoCloseable {
             }
 
             @Override public void discardTrustedPhone(String controller) throws Exception {
-                Map<String, String> next = new LinkedHashMap<>(members);
-                next.remove(controller);
-                persist(next);
-                authenticated.remove(controller);
+                removeEnrollment(controller);
             }
 
             @Override public long clockElapsedMs() {

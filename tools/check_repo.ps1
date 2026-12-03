@@ -1135,6 +1135,17 @@ try {
       $exampleService.GetAttribute('foregroundServiceType', $androidNamespace) -cne 'connectedDevice|mediaPlayback') {
     throw 'Standalone status/audio component scope changed.'
   }
+  [xml]$statusAudioDebugManifest = Get-Content -Raw -LiteralPath "$statusAudioRoot/src/debug/AndroidManifest.xml"
+  $debugComponents = @($statusAudioDebugManifest.SelectNodes('/manifest/application/*'))
+  $debugProvider = $statusAudioDebugManifest.SelectSingleNode('/manifest/application/provider')
+  if ($debugComponents.Count -ne 1 -or $null -eq $debugProvider -or
+      $debugProvider.GetAttribute('permission', $androidNamespace) -cne 'android.permission.DUMP' -or
+      $debugProvider.GetAttribute('exported', $androidNamespace) -cne 'true' -or
+      $statusAudioDebugManifest.SelectNodes('/manifest/uses-permission').Count -ne 0) {
+    throw 'Standalone status/audio debug operator scope changed.'
+  }
+  & python -B -m unittest discover -s "$statusAudioRoot/tools"
+  if ($LASTEXITCODE -ne 0) { throw 'Standalone status/audio CLI checks failed.' }
   $statusAudioBrowserTests = @(Get-ChildItem -LiteralPath "$statusAudioRoot/browser/test" -Filter '*.test.js' -File |
     Select-Object -ExpandProperty FullName)
   if ($statusAudioBrowserTests.Count -eq 0) { throw 'Standalone status/audio browser tests are missing.' }

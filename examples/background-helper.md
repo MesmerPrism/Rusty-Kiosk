@@ -58,6 +58,9 @@ devices before qualifying it for distribution.
 Start with the [standalone status and audio example](quest-status-audio/README.md).
 It uses a wearer-started Bluetooth session to read battery, charging, and
 session status, identify the headset with a bundled tone, and stop playback.
+The [developer CLI](quest-status-audio/README.md#developer-cli) can pregrant the
+example's named permissions and operate the same session, pairing, playback,
+and receipt actions through an already authorized ADB target.
 An earlier bounded headset probe used an ADB-gated debug trigger
 and ordinary Android audio playback while another app retained XR focus.
 For sustained playback, test a user-started media service and expose its

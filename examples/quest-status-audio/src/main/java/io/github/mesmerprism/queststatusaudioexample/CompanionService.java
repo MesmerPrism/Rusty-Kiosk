@@ -89,9 +89,27 @@ public final class CompanionService extends Service {
         }
     }
 
+    static boolean forgetBrowser(String controller) throws JSONException {
+        CompanionService owner = activeSession();
+        if (owner == null) throw new IllegalStateException("Companion session unavailable");
+        return owner.gateway.revokeEnrollment(controller);
+    }
+
     static boolean hasBluetoothPermissions(Context context) {
         return context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED &&
                 context.checkSelfPermission(Manifest.permission.BLUETOOTH_ADVERTISE) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    static CompanionService activeSession() {
+        return current != null && current.usable() ? current : null;
+    }
+
+    void stopSession() {
+        end(R.string.session_inactive);
+    }
+
+    int playbackState() {
+        return playback.read();
     }
 
     @Override public IBinder onBind(Intent intent) { return null; }
@@ -162,7 +180,7 @@ public final class CompanionService extends Service {
         if (gateway != null) snapshot = new Snapshot(expiresAt, R.string.discovery_unavailable);
     }
 
-    private JSONObject exchange(String action, JSONObject payload) throws JSONException {
+    JSONObject exchange(String action, JSONObject payload) throws JSONException {
         if (!usable() || protocol == null) throw new SecurityException("Companion session ended");
         String id = payload.optString("id");
         if (!id.matches("[a-f0-9]{32}")) throw new IllegalArgumentException("Invalid request ID");
@@ -192,7 +210,7 @@ public final class CompanionService extends Service {
         return response;
     }
 
-    private CompanionStatus readSessionStatus() {
+    CompanionStatus readSessionStatus() {
         Intent battery;
         try {
             // A null receiver queries the platform snapshot without subscribing to updates.
