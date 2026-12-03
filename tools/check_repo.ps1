@@ -1146,6 +1146,8 @@ try {
   }
   & python -B -m unittest discover -s "$statusAudioRoot/tools"
   if ($LASTEXITCODE -ne 0) { throw 'Standalone status/audio CLI checks failed.' }
+  & node --test "$statusAudioRoot/tools/companion_smoke.test.mjs"
+  if ($LASTEXITCODE -ne 0) { throw 'Standalone status/audio smoke runner checks failed.' }
   $statusAudioBrowserTests = @(Get-ChildItem -LiteralPath "$statusAudioRoot/browser/test" -Filter '*.test.js' -File |
     Select-Object -ExpandProperty FullName)
   if ($statusAudioBrowserTests.Count -eq 0) { throw 'Standalone status/audio browser tests are missing.' }

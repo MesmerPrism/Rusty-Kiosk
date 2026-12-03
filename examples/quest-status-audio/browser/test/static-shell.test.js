@@ -40,6 +40,7 @@ test("service worker installs the static shell and ignores queries, foreign asse
   const installed = new Set();
   const deleted = [];
   const cachePrefix = `quest-status-audio:${scope}:`;
+  const cacheNames = new Set([`${cachePrefix}old`, `${cachePrefix}4`, "a-different-site"]);
   const cache = {
     async addAll(requests) { for (const request of requests) installed.add(request.url); },
     async match(url) { return installed.has(url) ? `cached ${url}` : null; },
@@ -47,9 +48,9 @@ test("service worker installs the static shell and ignores queries, foreign asse
   const context = {
     self: { registration: { scope }, addEventListener: (name, handler) => handlers.set(name, handler) },
     caches: {
-      async open() { return cache; },
-      async keys() { return [`${cachePrefix}old`, `${cachePrefix}3`, `${cachePrefix}4`, "a-different-app"]; },
-      async delete(name) { deleted.push(name); },
+      async open(name) { cacheNames.add(name); return cache; },
+      async keys() { return [...cacheNames]; },
+      async delete(name) { cacheNames.delete(name); deleted.push(name); },
     },
     fetch() { throw new Error("Unexpected network fallback in fixture"); },
     Request,
@@ -85,5 +86,5 @@ test("service worker installs the static shell and ignores queries, foreign asse
 
   handlers.get("activate")({ waitUntil: (promise) => { lifetime = promise; } });
   await lifetime;
-  assert.deepEqual(deleted, [`${cachePrefix}old`, `${cachePrefix}3`]);
+  assert.deepEqual(deleted, [`${cachePrefix}old`, `${cachePrefix}4`]);
 });

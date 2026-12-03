@@ -169,19 +169,18 @@ final class CompanionGateway implements AutoCloseable {
             }
 
             @Override public boolean canPair() {
-                return started && storageHealthy && members.size() < MAX_MEMBERS;
+                // The pairing owner rechecks liveness after persisting the member.
+                return sessionAvailable();
             }
 
             @Override public JSONObject addTrustedPhone(String phoneName) throws Exception {
-                if (!canPair()) throw new SecurityException("Enrollment unavailable");
+                requireLive();
                 String controller;
                 do {
                     controller = token(16);
                 } while (members.containsKey(controller));
                 String key = token(32);
-                Map<String, String> next = new LinkedHashMap<>(members);
-                next.put(controller, key);
-                persist(next);
+                persist(appendEnrollment(members, controller, key));
                 return new JSONObject().put("controller", controller).put("key", key)
                         .put("device", device);
             }
@@ -196,11 +195,25 @@ final class CompanionGateway implements AutoCloseable {
         });
     }
 
+    static Map<String, String> appendEnrollment(Map<String, String> members, String controller, String key) {
+        requireEnrollmentSlot(members.size());
+        Map<String, String> next = new LinkedHashMap<>(members);
+        next.put(controller, key);
+        return next;
+    }
+
+    private static void requireEnrollmentSlot(int memberCount) {
+        if (memberCount >= MAX_MEMBERS) throw new SecurityException("Enrollment capacity reached");
+    }
+
     private JSONObject exchange(JSONObject request) throws Exception {
         requireLive();
         if (request == null) return publicIdentity();
         String action = string(request, "action");
-        if (ExperimentPhonePairing.handlesAction(action)) return pairing.exchange(request);
+        if (ExperimentPhonePairing.handlesAction(action)) {
+            if ("pair-begin".equals(action)) requireEnrollmentSlot(members.size());
+            return pairing.exchange(request);
+        }
 
         if (request.length() != 7 || !Integer.valueOf(1).equals(request.opt("v"))
                 || !epoch.equals(request.opt("epoch"))) {
@@ -344,9 +357,13 @@ final class CompanionGateway implements AutoCloseable {
         }
     }
 
-    private void requireLive() {
+    private boolean sessionAvailable() {
         checkOwner();
-        if (!started || !storageHealthy || !live.getAsBoolean() || !started) {
+        return started && storageHealthy && live.getAsBoolean();
+    }
+
+    private void requireLive() {
+        if (!sessionAvailable()) {
             throw new SecurityException("Companion session unavailable");
         }
     }

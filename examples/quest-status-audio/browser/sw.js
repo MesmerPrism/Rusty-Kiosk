@@ -1,5 +1,5 @@
 // Bump VERSION whenever the static shell changes. A waiting worker keeps its own cache.
-const VERSION = "4";
+const VERSION = "5";
 const SCOPE = self.registration.scope;
 const PREFIX = `quest-status-audio:${SCOPE}:`;
 const CACHE = PREFIX + VERSION;

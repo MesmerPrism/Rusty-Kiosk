@@ -61,8 +61,9 @@ python examples/quest-status-audio/tools/companion_cli.py --adb <adb-path> --ser
 Use `--transport <ip:port>` before the command when working over Wi-Fi ADB.
 Run `--help` for install, launch, start, status, playback, receipt lookup,
 pairing, revocation and stop. `pregrant` applies only Nearby Devices and
-notifications to the standalone developer APK and checks each grant. It
-requires an already authorized ADB connection.
+notifications to the standalone developer APK and checks each applicable grant.
+Notifications apply on Android 13 and later. The CLI requires an already
+authorized ADB connection.
 
 Use `pairing-status` to see the live prompt and approve only the matching
 pairing ID and digits. The browser still verifies and approves its side
@@ -71,6 +72,31 @@ exact request ID. Use `receipt` with that ID if a reply is lost. Use
 `forget-browser` with the exact enrolled controller ID for test cleanup.
 `forget-browsers --all` revokes every enrollment. For
 device-level keep-awake, use QFM's separate [watchdog CLI](https://github.com/MesmerPrism/QuestIonAble-File-Manager/tree/bda27c5f753ca62624ed206286e4473d4ea83211/helpers/quest-proximity-watchdog).
+
+### Unattended smoke test
+
+Run this on an available lab headset with its companion session stopped.
+Use Node.js 22 or later, Python 3, and an authorized ADB connection. The
+laptop and headset need to reach each other on a private IPv4 network.
+
+```powershell
+node examples/quest-status-audio/tools/companion_smoke.mjs --serial <hardware-serial> --transport <ip:port>
+```
+
+For USB, omit `--transport` and give the headset's Wi-Fi gateway URL as
+`--endpoint http://<headset-ip>:47876/v1/gateway`. For provisioning, add
+`--qfm <path> --apk <debug-apk> --sha256 <digest>`. This path installs or
+verifies the supplied APK without replacing an installed package.
+
+The runner emits JSON check lines. It verifies grants, rejects one pairing,
+approves a new test enrollment over signed LAN, checks Play, Stop and the
+original receipt, and reconnects after restart. Cleanup revokes the exact
+test enrollment and stops its session. An unknown approval outcome is
+reported for headset-side follow-up.
+
+The test uses the browser client's pairing and authentication code in Node.
+Testing the browser chooser, the phone HTTPS origin and audible playback
+requires separate hardware checks.
 
 ## Behavior and authority
 

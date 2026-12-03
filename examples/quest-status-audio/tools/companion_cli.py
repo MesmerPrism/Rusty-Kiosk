@@ -9,7 +9,9 @@ import json
 from pathlib import Path
 import re
 import secrets
+import shutil
 import subprocess
+import tempfile
 import time
 
 
@@ -79,12 +81,36 @@ class Target:
         self.adb = adb
         self.serial = serial
         self.transport = transport or serial
+        self.transport_id = None
         self.user = None
 
     def adb_call(self, *args, timeout=7):
-        return run_process([self.adb, "-s", self.transport, *args], timeout)
+        if self.transport == self.serial:
+            target = ("-s", self.serial)
+        elif self.transport_id is not None:
+            target = ("-t", self.transport_id)
+        else:
+            raise CommandError("transport-pin-unconfirmed")
+        return run_process([self.adb, *target, *args], timeout)
+
+    def pin_transport(self):
+        listed = run_process([self.adb, "devices", "-l"], 7)
+        rows = [line.split() for line in listed.stdout.splitlines() if line.strip()]
+        matches = [row for row in rows if row[0] == self.transport]
+        if listed.returncode or len(matches) != 1 or matches[0][1:2] != ["device"]:
+            raise CommandError("transport-pin-unconfirmed")
+        ids = [field.partition(":")[2] for field in matches[0][2:] if field.startswith("transport_id:")]
+        if (len(ids) != 1 or not re.fullmatch(r"[1-9][0-9]{0,19}", ids[0])
+                or int(ids[0]) > (1 << 64) - 1):
+            raise CommandError("transport-pin-unconfirmed")
+        marker = f"transport_id:{ids[0]}"
+        if sum(row[2:].count(marker) for row in rows) != 1:
+            raise CommandError("transport-pin-unconfirmed")
+        self.transport_id = ids[0]
 
     def verify(self):
+        if self.transport != self.serial and self.transport_id is None:
+            self.pin_transport()
         state = self.adb_call("get-state")
         if state.returncode or state.stdout.strip() != "device":
             raise CommandError("transport-not-ready")
@@ -161,45 +187,66 @@ class Target:
 
     def pregrant(self, choices):
         self.status()
-        selected = tuple(PERMISSIONS[name] for name in (choices or PERMISSIONS))
         user = self.current_user()
+        version = self.adb_call("shell", "getprop", "ro.build.version.sdk")
+        sdk_text = version.stdout.strip()
+        if version.returncode or not re.fullmatch(r"[1-9][0-9]{0,2}", sdk_text):
+            raise CommandError("android-sdk-unconfirmed")
+        sdk = int(sdk_text)
+        if sdk < 31:
+            raise CommandError("android-sdk-unsupported")
+        permission_results = {
+            PERMISSIONS[name]: {"applicable": name != "notifications" or sdk >= 33,
+                                "dispatched": False, "granted": None}
+            for name in (choices or PERMISSIONS)
+        }
+        data = {"user": int(user), "android_sdk": sdk, "permissions": permission_results}
+        if choices and "notifications" in choices and sdk < 33:
+            raise CommandError("notifications-permission-not-applicable", data=data)
         developer = self.adb_call("shell", "run-as", PACKAGE, "--user", user, "/system/bin/id", "-u")
         uid = developer.stdout.strip()
         if developer.returncode or not re.fullmatch(r"[0-9]{5,10}", uid) or int(uid) // 100000 != int(user):
             raise CommandError("installed-developer-package-unconfirmed")
-        permission_results = {}
-        for permission in dict.fromkeys(selected):
+        applicable = {permission: result for permission, result in permission_results.items() if result["applicable"]}
+        for permission, result in applicable.items():
             try:
                 grant = self.adb_call("shell", "pm", "grant", "--user", user, PACKAGE, permission)
-                dispatched = grant.returncode == 0
+                result["dispatched"] = grant.returncode == 0
             except CommandError:
-                dispatched = False
-            permission_results[permission] = {"dispatched": dispatched, "granted": None}
+                pass
         try:
             readback = self.adb_call("shell", "dumpsys", "package", PACKAGE)
         except CommandError as error:
-            raise CommandError("permission-readback-unavailable", "pending",
-                               {"user": int(user), "permissions": permission_results}) from error
+            raise CommandError("permission-readback-unavailable", "pending", data) from error
         observed = permission_readback(readback.stdout, user) if readback.returncode == 0 else {}
-        for permission, result in permission_results.items():
+        for permission, result in applicable.items():
             result["granted"] = observed.get(permission)
-        data = {"user": int(user), "permissions": permission_results}
-        if not all(permission["granted"] is True for permission in permission_results.values()):
+        if not all(permission["granted"] is True for permission in applicable.values()):
             raise CommandError("permission-grants-incomplete", "partial", data)
         return data
 
     def install(self, qfm, apk, digest, replace):
         try:
-            checksum = hashlib.sha256()
-            with Path(apk).open("rb") as artifact:
-                for block in iter(lambda: artifact.read(1024 * 1024), b""):
-                    checksum.update(block)
-            actual = checksum.hexdigest()
+            workspace = tempfile.TemporaryDirectory(prefix="quest-companion-", ignore_cleanup_errors=True)
         except OSError as error:
-            raise CommandError("apk-unavailable") from error
-        if actual != digest:
-            raise CommandError("apk-digest-mismatch")
-        inspect = run_process([qfm, "apk", "inspect", "--file", apk, "--json"], 15)
+            raise CommandError("apk-staging-unavailable") from error
+        with workspace as folder:
+            staged = str(Path(folder) / "companion.apk")
+            try:
+                shutil.copyfile(apk, staged)
+                checksum = hashlib.sha256()
+                with Path(staged).open("rb") as artifact:
+                    for block in iter(lambda: artifact.read(1024 * 1024), b""):
+                        checksum.update(block)
+            except OSError as error:
+                raise CommandError("apk-unavailable") from error
+            actual = checksum.hexdigest()
+            if actual != digest:
+                raise CommandError("apk-digest-mismatch")
+            return self.install_staged(qfm, staged, digest, replace)
+
+    def install_staged(self, qfm, staged, digest, replace):
+        inspect = run_process([qfm, "apk", "inspect", "--file", staged, "--json"], 15)
         try:
             identity = json.loads(inspect.stdout, object_pairs_hook=unique_object)
             if (inspect.returncode or identity["Sha256"] != digest or
@@ -208,15 +255,21 @@ class Target:
         except (ValueError, TypeError, KeyError) as error:
             raise CommandError("apk-inspection-unconfirmed") from error
 
-        # A Wi-Fi transport name can change between inspection and dispatch.
+        # Recheck the selected device through the same transport pin before dispatch.
         self.verify()
         user = self.current_user()
-        requested = [qfm, "apk", "install", "--serial", self.transport, "--file", apk, "--json", "--adb", self.adb]
-        if not replace:
-            requested.append("--no-replace")
         dispatched = False
         try:
-            dispatched = run_process(requested, 120).returncode == 0
+            if self.transport_id is not None:
+                # Package Manager defaults to replacement. Require -R for a fresh install.
+                result = self.adb_call("install", "--user", user, "-r" if replace else "-R", staged, timeout=120)
+            else:
+                requested = [qfm, "apk", "install", "--serial", self.serial, "--file", staged,
+                             "--json", "--adb", self.adb]
+                if not replace:
+                    requested.append("--no-replace")
+                result = run_process(requested, 120)
+            dispatched = result.returncode == 0
         except CommandError:
             pass
         try:
@@ -301,7 +354,7 @@ def parser():
                                                   required=True)
     sub.add_parser("forget-browsers").add_argument("--all", action="store_true", required=True)
     sub.add_parser("pregrant").add_argument("--permission", choices=PERMISSIONS, action="append",
-                                         help="Repeat to select specific permissions. Default grants all three.")
+                                         help="Repeat to select permissions. Default grants all applicable permissions.")
     install = sub.add_parser("install")
     install.add_argument("--qfm", required=True)
     install.add_argument("--apk", required=True)

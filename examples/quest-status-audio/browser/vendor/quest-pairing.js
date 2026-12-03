@@ -40,6 +40,9 @@ const delay = (ms, signal) => new Promise((resolve, reject) => {
   const timer = setTimeout(() => { signal.removeEventListener('abort', abort); resolve(); }, ms);
   signal.addEventListener('abort', abort, { once: true });
 });
+const MAX_APPROVAL_TRANSPORT_FAILURES = 3;
+class PairingTransportUnavailable extends TypeError {}
+const approvalUnknown = () => Error('Pairing approval outcome unknown. The headset may have saved this browser.');
 
 export async function pairPhone({ owner, signal, onCode, phoneName = 'Browser', wait = delay, transport }) {
   if (typeof transport?.request !== 'function') fail();
@@ -56,15 +59,30 @@ export async function pairPhone({ owner, signal, onCode, phoneName = 'Browser', 
   for (const char of phoneName) if (char.codePointAt(0) >= 0xd800 && char.codePointAt(0) <= 0xdfff) fail();
   const exchange = async (body, selectedSignal = lifetime) => {
     const requestLifetime = AbortSignal.any([selectedSignal, AbortSignal.timeout(6500)]);
-    requestLifetime.throwIfAborted();
-    const response = await transport.request(body, requestLifetime);
-    requestLifetime.throwIfAborted();
+    const readTransport = async read => {
+      try {
+        requestLifetime.throwIfAborted();
+        const result = await read();
+        requestLifetime.throwIfAborted();
+        return result;
+      } catch (error) {
+        selectedSignal.throwIfAborted();
+        if (error instanceof TypeError || requestLifetime.aborted) {
+          throw new PairingTransportUnavailable('Pairing lost the local network connection.', { cause: error });
+        }
+        throw error;
+      }
+    };
+    const response = await readTransport(() => transport.request(body, requestLifetime));
+    if (response.status === 408 || response.status >= 500 && response.status <= 599) {
+      throw new PairingTransportUnavailable('The headset gateway could not complete this pairing request.');
+    }
     if (!response.ok) throw Error('The headset could not accept this pairing request.');
     const reader = response.body?.getReader(); if (!reader) fail();
     const buffer = new Uint8Array(8192); let length = 0;
     try {
       for (;;) {
-        const { value, done } = await reader.read(); if (done) break;
+        const { value, done } = await readTransport(() => reader.read()); if (done) break;
         if (length + value.byteLength > buffer.length) fail();
         buffer.set(value, length); length += value.byteLength;
       }
@@ -72,7 +90,7 @@ export async function pairPhone({ owner, signal, onCode, phoneName = 'Browser', 
       return JSON.parse(decode.decode(buffer.subarray(0, length)));
     } finally { await reader.cancel().catch(() => {}); }
   };
-  let reply, material, opening, complete = false;
+  let reply, material, opening, complete = false, approvalUnobserved = false;
   const request = async (action, selectedSignal) => {
     const proof = hex(new Uint8Array(await crypto.subtle.sign('HMAC', material.proofKey,
       encode.encode(material.transcript + '|' + action))));
@@ -107,21 +125,34 @@ export async function pairPhone({ owner, signal, onCode, phoneName = 'Browser', 
     keys(revealed, ['v', 'pairing_id', 'state']);
     if (revealed.v !== 2 || revealed.pairing_id !== reply.pairing_id || revealed.state !== 'pending') fail();
     lifetime.throwIfAborted();
-    let consent, choiceError, confirmed = false;
+    let consent, choiceError;
+    let confirmation = 'unsent', repeatedConfirmation = false, transportFailures = 0;
     Promise.resolve().then(() => onCode({ code: material.code, signal: lifetime, pairingId: reply.pairing_id }))
       .then(value => { consent = value === true; }, error => { choiceError = error; });
     for (;;) {
       lifetime.throwIfAborted();
-      if (performance.now() >= deadline) throw Error('The pairing request expired.');
+      if (performance.now() >= deadline) {
+        throw approvalUnobserved ? approvalUnknown() : Error('The pairing request expired.');
+      }
       if (choiceError) throw choiceError;
       if (consent === false) throw Error('Pairing canceled.');
-      const action = consent === true && !confirmed ? 'pair-confirm' : 'pair-status';
-      const response = await request(action);
-      if (action === 'pair-confirm') confirmed = true;
+      const confirming = consent === true && (confirmation === 'unsent' || confirmation === 'repeat');
+      if (confirming) confirmation = 'sent';
+      let response;
+      try {
+        response = await request(confirming ? 'pair-confirm' : 'pair-status');
+      } catch (error) {
+        if (confirmation === 'unsent' || !(error instanceof PairingTransportUnavailable)) throw error;
+        approvalUnobserved = true;
+        if (++transportFailures >= MAX_APPROVAL_TRANSPORT_FAILURES) throw approvalUnknown();
+        if (confirming) confirmation = 'unacknowledged';
+        await wait(800, lifetime);
+        continue;
+      }
       if (response?.v !== 2 || response.pairing_id !== reply.pairing_id) fail();
       if (response.state === 'approved') {
         keys(response, ['v', 'pairing_id', 'state', 'iv', 'data']);
-        if (!confirmed || consent !== true) fail();
+        if (confirmation === 'unsent' || consent !== true) fail();
         const iv = bytes(response.iv, 16); if (iv.length !== 12) fail();
         const clear = await crypto.subtle.decrypt({ name: 'AES-GCM', iv,
           additionalData: encode.encode(prefix + '/result|' + material.transcript) }, material.aeadKey, bytes(response.data, 4096));
@@ -135,10 +166,21 @@ export async function pairPhone({ owner, signal, onCode, phoneName = 'Browser', 
         return ticket;
       }
       keys(response, ['v', 'pairing_id', 'state']);
+      if (response.state === 'expired' && approvalUnobserved) throw approvalUnknown();
       if (response.state !== 'pending') throw Error(response.state === 'rejected'
         ? 'Pairing was declined in the headset.' : 'The pairing request ended.');
+      approvalUnobserved = false;
+      // Only a pending readback permits repeating an unacknowledged confirmation for this attempt.
+      if (confirmation === 'unacknowledged' && !repeatedConfirmation) {
+        confirmation = 'repeat';
+        repeatedConfirmation = true;
+      }
       await wait(800, lifetime);
     }
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (approvalUnobserved && lifetime.aborted) throw approvalUnknown();
+    throw error;
   } finally {
     if (!complete && material && reply) {
       await request('pair-cancel', AbortSignal.timeout(1500)).catch(() => {});
