@@ -1109,6 +1109,54 @@ try {
   if ($LASTEXITCODE -ne 0) {
     throw "Standalone Quest autoboot example gate failed with exit code $LASTEXITCODE."
   }
+  $statusAudioRoot = 'examples/quest-status-audio'
+  $androidNamespace = 'http://schemas.android.com/apk/res/android'
+  [xml]$statusAudioManifest = Get-Content -Raw -LiteralPath "$statusAudioRoot/src/main/AndroidManifest.xml"
+  $examplePermissions = @($statusAudioManifest.SelectNodes('/manifest/uses-permission | /manifest/uses-permission-sdk-23') |
+    ForEach-Object { $_.GetAttribute('name', $androidNamespace) })
+  $approvedPermissions = @(
+    'android.permission.ACCESS_NETWORK_STATE', 'android.permission.INTERNET',
+    'android.permission.BLUETOOTH_ADVERTISE', 'android.permission.BLUETOOTH_CONNECT',
+    'android.permission.FOREGROUND_SERVICE', 'android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE',
+    'android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK', 'android.permission.POST_NOTIFICATIONS'
+  )
+  if (Compare-Object $approvedPermissions $examplePermissions -CaseSensitive) {
+    throw 'Standalone status/audio permission scope changed.'
+  }
+  $exampleComponents = @($statusAudioManifest.SelectNodes('/manifest/application/activity | /manifest/application/activity-alias | /manifest/application/service | /manifest/application/receiver | /manifest/application/provider'))
+  $exampleService = $statusAudioManifest.SelectSingleNode('/manifest/application/service')
+  $exampleActivity = $statusAudioManifest.SelectSingleNode('/manifest/application/activity')
+  if ($exampleComponents.Count -ne 2 -or $null -eq $exampleService -or $null -eq $exampleActivity -or
+      $statusAudioManifest.DocumentElement.SelectSingleNode('application').GetAttribute('allowBackup', $androidNamespace) -cne 'false' -or
+      $exampleActivity.GetAttribute('name', $androidNamespace) -cne '.CompanionActivity' -or
+      $exampleActivity.GetAttribute('exported', $androidNamespace) -cne 'true' -or
+      $exampleService.GetAttribute('name', $androidNamespace) -cne '.CompanionService' -or
+      $exampleService.GetAttribute('exported', $androidNamespace) -cne 'false' -or
+      $exampleService.GetAttribute('foregroundServiceType', $androidNamespace) -cne 'connectedDevice|mediaPlayback') {
+    throw 'Standalone status/audio component scope changed.'
+  }
+  [xml]$statusAudioDebugManifest = Get-Content -Raw -LiteralPath "$statusAudioRoot/src/debug/AndroidManifest.xml"
+  $debugComponents = @($statusAudioDebugManifest.SelectNodes('/manifest/application/*'))
+  $debugProvider = $statusAudioDebugManifest.SelectSingleNode('/manifest/application/provider')
+  if ($debugComponents.Count -ne 1 -or $null -eq $debugProvider -or
+      $debugProvider.GetAttribute('permission', $androidNamespace) -cne 'android.permission.DUMP' -or
+      $debugProvider.GetAttribute('exported', $androidNamespace) -cne 'true' -or
+      $statusAudioDebugManifest.SelectNodes('/manifest/uses-permission').Count -ne 0) {
+    throw 'Standalone status/audio debug operator scope changed.'
+  }
+  & python -B -m unittest discover -s "$statusAudioRoot/tools"
+  if ($LASTEXITCODE -ne 0) { throw 'Standalone status/audio CLI checks failed.' }
+  & node --test "$statusAudioRoot/tools/companion_smoke.test.mjs"
+  if ($LASTEXITCODE -ne 0) { throw 'Standalone status/audio smoke runner checks failed.' }
+  $statusAudioBrowserTests = @(Get-ChildItem -LiteralPath "$statusAudioRoot/browser/test" -Filter '*.test.js' -File |
+    Select-Object -ExpandProperty FullName)
+  if ($statusAudioBrowserTests.Count -eq 0) { throw 'Standalone status/audio browser tests are missing.' }
+  & node --test @statusAudioBrowserTests
+  if ($LASTEXITCODE -ne 0) { throw 'Standalone status/audio browser checks failed.' }
+  & .\gradlew.bat -p $statusAudioRoot @exampleTasks
+  if ($LASTEXITCODE -ne 0) { throw "Standalone status/audio Android gate failed with exit code $LASTEXITCODE." }
+  & node --test examples/quest-recovery-status/recovery-status.test.cjs examples/quest-recovery-status/build-recovery-report.test.cjs
+  if ($LASTEXITCODE -ne 0) { throw 'Standalone recovery status panel checks failed.' }
   git diff --check
   if ($LASTEXITCODE -ne 0) {
     throw 'git diff --check failed.'
