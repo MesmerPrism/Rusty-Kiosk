@@ -21,10 +21,19 @@ public final class ProbeOperator extends ContentProvider {
         Bundle result = new Bundle();
         switch (method) {
             case "arm-mic":
-                result.putBoolean("armed", ProbeActivity.arm(MediaRecorder.AudioSource.MIC));
+                result.putBoolean("armed", ProbeActivity.arm(MediaRecorder.AudioSource.MIC, false));
                 break;
             case "arm-voice":
-                result.putBoolean("armed", ProbeActivity.arm(MediaRecorder.AudioSource.VOICE_RECOGNITION));
+                result.putBoolean("armed", ProbeActivity.arm(MediaRecorder.AudioSource.VOICE_RECOGNITION, false));
+                break;
+            case "arm-keyword":
+                result.putBoolean("armed", ProbeActivity.arm(MediaRecorder.AudioSource.MIC, true));
+                break;
+            case "keyword-self-test":
+                result.putBoolean("started", KeywordSelfTest.start(getContext()));
+                break;
+            case "keyword-self-test-status":
+                result.putString("receipt", KeywordSelfTest.receipt);
                 break;
             case "stop":
                 result.putBoolean("stopRequested", getContext().stopService(new Intent(getContext(), ProbeService.class)));

@@ -12,6 +12,8 @@ final class SignalStats {
     long unknownReads;
     long squareSum;
     int peak;
+    int keywordDetections;
+    long lastKeywordElapsedMs = -1;
 
     void add(short[] pcm, int count, Boolean silenced) {
         samples += count;
@@ -32,10 +34,17 @@ final class SignalStats {
         }
     }
 
+    void detectKeyword(long elapsedMs) {
+        keywordDetections++;
+        lastKeywordElapsedMs = elapsedMs;
+    }
+
     JSONObject toJson() throws JSONException {
         double rms = eligibleSamples == 0 ? 0 : Math.sqrt((double) squareSum / eligibleSamples);
         return new JSONObject().put("samples", samples).put("eligibleSamples", eligibleSamples)
                 .put("nonzeroSamples", nonzeroSamples).put("silencedReads", silencedReads)
-                .put("unknownRoutingReads", unknownReads).put("peakPcm16", peak).put("rmsPcm16", rms);
+                .put("unknownRoutingReads", unknownReads).put("peakPcm16", peak).put("rmsPcm16", rms)
+                .put("keywordDetections", keywordDetections)
+                .put("lastKeywordElapsedMs", lastKeywordElapsedMs);
     }
 }

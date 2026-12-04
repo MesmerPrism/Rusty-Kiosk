@@ -5,6 +5,7 @@ import json
 import re
 import subprocess
 import sys
+import time
 
 PACKAGE = "io.github.mesmerprism.questmicprobe"
 URI = f"content://{PACKAGE}.operator"
@@ -32,11 +33,27 @@ def execute(args):
             raise RuntimeError(reply or "No response from the probe operator")
         return reply
 
-    if args.command == "status":
-        match = re.fullmatch(r"Result: Bundle\[\{receipt=(\{.*\})\}\]", call("status"))
+    def receipt(method):
+        match = re.fullmatch(r"Result: Bundle\[\{receipt=(\{.*\})\}\]", call(method))
         if match is None:
             raise RuntimeError("Unrecognized probe status response")
-        print(json.dumps(json.loads(match[1]), indent=2))
+        return json.loads(match[1])
+
+    if args.command == "status":
+        print(json.dumps(receipt("status"), indent=2))
+    elif args.command == "keyword-self-test":
+        if call("keyword-self-test") != "Result: Bundle[{started=true}]":
+            raise RuntimeError("Offline keyword build required, or an earlier self-test is still running")
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            result = receipt("keyword-self-test-status")
+            if result["state"] != "running":
+                print(json.dumps(result, indent=2))
+                if result["state"] != "pass":
+                    raise RuntimeError("Keyword self-test did not pass")
+                return
+            time.sleep(0.3)
+        raise RuntimeError("Keyword self-test timed out")
     elif args.command == "pregrant":
         call("status")
         for permission in PERMISSIONS:
@@ -48,7 +65,7 @@ def execute(args):
         print(json.dumps({"granted": PERMISSIONS}))
     elif args.command == "start":
         if call(f"arm-{args.source}") != "Result: Bundle[{armed=true}]":
-            raise RuntimeError("The probe is still running")
+            raise RuntimeError("Probe busy or offline keyword assets unavailable")
         component = f"{PACKAGE}/.ProbeActivity"
         launched = run(transport + ["shell", "am", "start", "-W", "-n", component])
         if not re.search(r"^Status: ok\s*$", launched, re.MULTILINE):
@@ -64,10 +81,10 @@ def main():
     parser.add_argument("--serial", required=True, help="physical serial from ro.serialno")
     parser.add_argument("--transport", help="already-connected Wi-Fi ADB address")
     commands = parser.add_subparsers(dest="command", required=True)
-    for command in ("status", "pregrant", "stop"):
+    for command in ("status", "pregrant", "stop", "keyword-self-test"):
         commands.add_parser(command)
     start = commands.add_parser("start")
-    start.add_argument("source", choices=("mic", "voice"))
+    start.add_argument("source", choices=("mic", "voice", "keyword"))
     args = parser.parse_args()
     try:
         execute(args)
