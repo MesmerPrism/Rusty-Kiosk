@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
   [switch]$SkipAssemble,
+  [switch]$IncludeKeywordProbe,
   [string]$QuestShellRecenterUpstreamRoot
 )
 
@@ -1155,6 +1156,66 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'Standalone status/audio browser checks failed.' }
   & .\gradlew.bat -p $statusAudioRoot @exampleTasks
   if ($LASTEXITCODE -ne 0) { throw "Standalone status/audio Android gate failed with exit code $LASTEXITCODE." }
+  $micProbeRoot = 'examples/quest-microphone-probe'
+  $wifiStatusRoot = 'examples/quest-wifi-direct-status'
+  $wifiGroupRoot = "$wifiStatusRoot/group-test"
+  $wifiPermissions = @('android.permission.ACCESS_WIFI_STATE', 'android.permission.CHANGE_WIFI_STATE',
+    'android.permission.NEARBY_WIFI_DEVICES')
+  $diagnostics = @(
+    @{ Root = $micProbeRoot
+       Permissions = @('android.permission.RECORD_AUDIO', 'android.permission.POST_NOTIFICATIONS',
+         'android.permission.FOREGROUND_SERVICE', 'android.permission.FOREGROUND_SERVICE_MICROPHONE')
+       Components = @('activity|.ProbeActivity|true||', 'service|.ProbeService|false||microphone') },
+    @{ Root = $wifiStatusRoot
+       Permissions = $wifiPermissions
+       Components = @('activity|.StatusActivity|true||') },
+    @{ Root = $wifiGroupRoot
+       Permissions = $wifiPermissions
+       Components = @('activity|.GroupActivity|true|android.permission.DUMP|') }
+  )
+  foreach ($diagnostic in $diagnostics) {
+    $diagnosticRoot = $diagnostic.Root
+    [xml]$diagnosticManifest = Get-Content -Raw -LiteralPath "$diagnosticRoot/src/main/AndroidManifest.xml"
+    $diagnosticPermissions = @($diagnosticManifest.SelectNodes('/manifest/uses-permission | /manifest/uses-permission-sdk-23') |
+      ForEach-Object { $_.GetAttribute('name', $androidNamespace) })
+    $diagnosticComponents = @($diagnosticManifest.SelectNodes('/manifest/application/*[not(self::meta-data)]') |
+      ForEach-Object {
+        '{0}|{1}|{2}|{3}|{4}' -f $_.LocalName, $_.GetAttribute('name', $androidNamespace),
+          $_.GetAttribute('exported', $androidNamespace), $_.GetAttribute('permission', $androidNamespace),
+          $_.GetAttribute('foregroundServiceType', $androidNamespace)
+      })
+    if ($diagnosticManifest.DocumentElement.SelectSingleNode('application').GetAttribute('allowBackup', $androidNamespace) -cne 'false' -or
+        (Compare-Object $diagnostic.Permissions $diagnosticPermissions -CaseSensitive) -or
+        (Compare-Object $diagnostic.Components $diagnosticComponents -CaseSensitive)) {
+      throw "Standalone diagnostic manifest scope changed for $diagnosticRoot."
+    }
+    $diagnosticBuild = Get-Content -Raw -LiteralPath "$diagnosticRoot/build.gradle.kts"
+    if ($diagnosticBuild -notmatch 'beforeVariants\(selector\(\)\.withBuildType\("release"\)\)\s*\{\s*it\.enable\s*=\s*false\s*\}') {
+      throw "Standalone diagnostic release variant must stay disabled for $diagnosticRoot."
+    }
+    & .\gradlew.bat -p $diagnosticRoot @exampleTasks
+    if ($LASTEXITCODE -ne 0) {
+      throw "Standalone diagnostic gate failed for $diagnosticRoot with exit code $LASTEXITCODE."
+    }
+  }
+  [xml]$micDebugManifest = Get-Content -Raw -LiteralPath "$micProbeRoot/src/debug/AndroidManifest.xml"
+  $micDebugProvider = $micDebugManifest.SelectSingleNode('/manifest/application/provider')
+  if ($micDebugManifest.SelectNodes('/manifest/application/*').Count -ne 1 -or $null -eq $micDebugProvider -or
+      $micDebugProvider.GetAttribute('permission', $androidNamespace) -cne 'android.permission.DUMP' -or
+      $micDebugProvider.GetAttribute('exported', $androidNamespace) -cne 'true' -or
+      $micDebugManifest.SelectNodes('/manifest/uses-permission | /manifest/uses-permission-sdk-23').Count -ne 0) {
+    throw 'Standalone microphone debug operator scope changed.'
+  }
+  & python -B -m unittest discover -s $micProbeRoot
+  if ($LASTEXITCODE -ne 0) { throw 'Standalone microphone host CLI checks failed.' }
+  & python -B -m unittest discover -s $wifiGroupRoot
+  if ($LASTEXITCODE -ne 0) { throw 'Standalone Wi-Fi Direct group runner checks failed.' }
+  if ($IncludeKeywordProbe) {
+    & python -B "$micProbeRoot/tools/prepare_keyword_assets.py"
+    if ($LASTEXITCODE -ne 0) { throw 'Pinned keyword probe inputs could not be staged.' }
+    & .\gradlew.bat -p $micProbeRoot -PkioskKeywordProbe=true @exampleTasks
+    if ($LASTEXITCODE -ne 0) { throw "Standalone keyword probe gate failed with exit code $LASTEXITCODE." }
+  }
   & node --test examples/quest-recovery-status/recovery-status.test.cjs examples/quest-recovery-status/build-recovery-report.test.cjs
   if ($LASTEXITCODE -ne 0) { throw 'Standalone recovery status panel checks failed.' }
   git diff --check

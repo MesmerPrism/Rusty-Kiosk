@@ -32,4 +32,4 @@ jobs:
 
       - name: Repository gate
         shell: pwsh
-        run: pwsh -NoProfile -ExecutionPolicy Bypass -File ./tools/check_repo.ps1
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File ./tools/check_repo.ps1 -IncludeKeywordProbe

@@ -63,6 +63,9 @@ example's named permissions and operate the same session, pairing, playback,
 and receipt actions through an already authorized ADB target.
 An earlier bounded headset probe used an ADB-gated debug trigger
 and ordinary Android audio playback while another app retained XR focus.
+The [microphone probe](quest-microphone-probe/README.md) independently measures
+live input while another app has focus.
+
 For sustained playback, test a user-started media service and expose its
 actual playback and stop state. The short probe leaves long-duration and
 post-reboot playback open.
@@ -115,6 +118,14 @@ The [developer recovery status panel](quest-recovery-status/README.md) can displ
 imported boot, approval, shell, and watchdog observations without dispatching a
 headset command. Keep those observations distinct from the ordinary Bluetooth
 companion's session state.
+
+## Check Wi-Fi Direct availability
+
+The [Wi-Fi Direct status example](quest-wifi-direct-status/README.md) opens a
+bounded Android Wi-Fi Direct channel, reads P2P state and group/connection
+status, then closes the channel. This check is suitable for a headset whose
+only control connection is Wi-Fi ADB. Use a separate control route for active
+group formation or router-disconnect trials.
 
 ## Verify the desktop baseline
 
