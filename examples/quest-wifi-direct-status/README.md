@@ -50,4 +50,7 @@ This qualifies app-context status only. Active formation and removal, peer
 discovery, frequency selection, and router-disconnect cleanup are separate
 tests. This app supports developer sideloading and builds a debug APK only.
 
+The [attended group test](group-test/README.md) provides the separate debug
+fixture and USB-gated runner for one temporary group.
+
 [Android Wi-Fi Direct manager](https://developer.android.com/reference/android/net/wifi/p2p/WifiP2pManager)
