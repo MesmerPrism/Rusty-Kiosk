@@ -63,6 +63,9 @@ example's named permissions and operate the same session, pairing, playback,
 and receipt actions through an already authorized ADB target.
 An earlier bounded headset probe used an ADB-gated debug trigger
 and ordinary Android audio playback while another app retained XR focus.
+The [microphone probe](quest-microphone-probe/README.md) independently measures
+live input while another app has focus.
+
 For sustained playback, test a user-started media service and expose its
 actual playback and stop state. The short probe leaves long-duration and
 post-reboot playback open.

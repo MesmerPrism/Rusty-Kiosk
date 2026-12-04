@@ -1,0 +1,81 @@
+"""Operate only the standalone debug microphone probe over authorized ADB."""
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+
+PACKAGE = "io.github.mesmerprism.questmicprobe"
+URI = f"content://{PACKAGE}.operator"
+PERMISSIONS = ("android.permission.RECORD_AUDIO", "android.permission.POST_NOTIFICATIONS")
+
+
+def run(argv):
+    result = subprocess.run(argv, capture_output=True, text=True, timeout=15, check=False)
+    if result.returncode:
+        raise RuntimeError(result.stderr.strip() or result.stdout.strip() or "ADB command failed")
+    return result.stdout.strip()
+
+
+def execute(args):
+    transport = [args.adb, "-s", args.transport or args.serial]
+    if run(transport + ["shell", "getprop", "ro.serialno"]) != args.serial:
+        raise RuntimeError("The ADB transport does not match the requested headset")
+    installed = run(transport + ["shell", "pm", "path", PACKAGE])
+    if not installed.startswith("package:"):
+        raise RuntimeError("Install the standalone debug probe APK first")
+
+    def call(method):
+        reply = run(transport + ["shell", "content", "call", "--uri", URI, "--method", method])
+        if not reply.startswith("Result: Bundle[{"):
+            raise RuntimeError(reply or "No response from the probe operator")
+        return reply
+
+    if args.command == "status":
+        match = re.fullmatch(r"Result: Bundle\[\{receipt=(\{.*\})\}\]", call("status"))
+        if match is None:
+            raise RuntimeError("Unrecognized probe status response")
+        print(json.dumps(json.loads(match[1]), indent=2))
+    elif args.command == "pregrant":
+        call("status")
+        for permission in PERMISSIONS:
+            run(transport + ["shell", "pm", "grant", PACKAGE, permission])
+        details = run(transport + ["shell", "dumpsys", "package", PACKAGE])
+        for permission in PERMISSIONS:
+            if f"{permission}: granted=true" not in details:
+                raise RuntimeError(f"Android did not confirm {permission}")
+        print(json.dumps({"granted": PERMISSIONS}))
+    elif args.command == "start":
+        if call(f"arm-{args.source}") != "Result: Bundle[{armed=true}]":
+            raise RuntimeError("The probe is still running")
+        component = f"{PACKAGE}/.ProbeActivity"
+        launched = run(transport + ["shell", "am", "start", "-W", "-n", component])
+        if not re.search(r"^Status: ok\s*$", launched, re.MULTILINE):
+            raise RuntimeError(launched)
+        print(json.dumps({"state": "start-requested", "source": args.source}))
+    elif args.command == "stop":
+        print(call("stop"))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--adb", default="adb")
+    parser.add_argument("--serial", required=True, help="physical serial from ro.serialno")
+    parser.add_argument("--transport", help="already-connected Wi-Fi ADB address")
+    commands = parser.add_subparsers(dest="command", required=True)
+    for command in ("status", "pregrant", "stop"):
+        commands.add_parser(command)
+    start = commands.add_parser("start")
+    start.add_argument("source", choices=("mic", "voice"))
+    args = parser.parse_args()
+    try:
+        execute(args)
+    except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired) as error:
+        print(str(error), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
