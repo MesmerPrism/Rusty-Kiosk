@@ -2,6 +2,7 @@ package io.github.mesmerprism.questmicprobe;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.media.MediaRecorder;
@@ -10,21 +11,24 @@ import android.os.SystemClock;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import java.util.concurrent.atomic.AtomicReference;
 
 public final class ProbeActivity extends Activity {
-    private record Arm(int source, boolean keyword, long deadline) {}
-    private static final AtomicReference<Arm> pending = new AtomicReference<>();
+    private static final ProbeStartQueue pending = new ProbeStartQueue();
     static volatile boolean windowFocused;
     private static final int REQUEST_PERMISSIONS = 1;
-    private int requestedSource;
-    private boolean requestedKeyword;
     private TextView status;
 
     static boolean arm(int source, boolean keyword) {
         if (ProbeService.active || (keyword && !KeywordDetector.available())) return false;
-        pending.set(new Arm(source, keyword, SystemClock.elapsedRealtime() + 15_000));
+        pending.arm(source, keyword, SystemClock.elapsedRealtime() + 15_000);
         return true;
+    }
+
+    static boolean stop(Context context) {
+        return pending.stop(() -> {
+            ProbeService.signalStop();
+            return context.stopService(new Intent(context, ProbeService.class));
+        });
     }
 
     @Override public void onCreate(Bundle state) {
@@ -43,7 +47,7 @@ public final class ProbeActivity extends Activity {
                     () -> start(MediaRecorder.AudioSource.MIC, true, true));
         }
         addButton(form, "Stop", () -> {
-            stopService(new Intent(this, ProbeService.class));
+            stop(this);
             status.setText("Stop requested.");
         });
         addButton(form, "Show latest result", () -> status.setText(ProbeService.receipt));
@@ -76,10 +80,8 @@ public final class ProbeActivity extends Activity {
     }
 
     private void startArmed() {
-        Arm request = pending.getAndSet(null);
-        if (request != null && request.deadline() >= SystemClock.elapsedRealtime()) {
-            start(request.source(), false, request.keyword());
-        }
+        pending.dispatch(SystemClock.elapsedRealtime(),
+                request -> start(request.source(), false, request.keyword()));
     }
 
     private void start(int source, boolean ask, boolean keyword) {
@@ -91,8 +93,6 @@ public final class ProbeActivity extends Activity {
                 checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             status.setText("Microphone and notification permissions are required.");
             if (ask) {
-                requestedSource = source;
-                requestedKeyword = keyword;
                 requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO,
                         Manifest.permission.POST_NOTIFICATIONS}, REQUEST_PERMISSIONS);
             } else {
@@ -112,8 +112,7 @@ public final class ProbeActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] grants) {
         super.onRequestPermissionsResult(code, permissions, grants);
-        if (code == REQUEST_PERMISSIONS && hasWindowFocus()) start(requestedSource, false, requestedKeyword);
-        else if (code == REQUEST_PERMISSIONS && status != null) {
+        if (code == REQUEST_PERMISSIONS && status != null) {
             status.setText("Return to the probe and press Check to start.");
         }
     }

@@ -39,6 +39,15 @@ It separately runs unit tests, lint, and debug assembly for the standalone
 Quest autoboot and status/audio examples. The status/audio gate also checks
 the example's permissions and components and runs its browser tests through
 Node.js. Both examples have separate builds from Kiosk releases.
+The microphone probe, Wi-Fi Direct status probe, and USB group fixture also
+run separate Java tests, lint, and debug assembly. The gate checks their exact
+manifest permissions, component scope, shell-protected operator entries, and
+release variant exclusion.
+The microphone CLI and USB group runner host tests mock device calls and
+exercise transport selection, receipt joining, and cleanup policy. CI passes `-IncludeKeywordProbe` to stage the hash-pinned
+keyword assets and build the optional Android detector without speech fixtures.
+This exercises the integration on the host. The spoken keyword and active
+Wi-Fi Direct tests remain separate device checks.
 The gate also runs the desktop recovery panel's receipt fixtures. They verify
 evidence joining and display policy without ADB or a connected headset.
 The same complete gate runs in GitHub Actions for every pull request and push

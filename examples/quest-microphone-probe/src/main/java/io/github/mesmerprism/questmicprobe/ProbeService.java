@@ -25,13 +25,21 @@ public final class ProbeService extends Service {
     private static final long KEYWORD_DURATION_MS = 45_000;
     private static final String STOP = "io.github.mesmerprism.questmicprobe.STOP";
     private static final String CHANNEL = "microphone-probe";
+    private static final Object recorderStart = new Object();
+    private static ProbeService current;
     static volatile boolean active;
     static volatile String receipt = "{\"state\":\"idle\"}";
     private volatile boolean stopped;
 
+    static void signalStop() {
+        synchronized (recorderStart) {
+            if (current != null) current.stopped = true;
+        }
+    }
+
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && STOP.equals(intent.getAction())) {
-            stopped = true;
+            signalStop();
             if (!active) stopSelf();
             return START_NOT_STICKY;
         }
@@ -47,14 +55,17 @@ public final class ProbeService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
-        try {
-            startForeground(1, notification(keyword), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
-        } catch (RuntimeException error) {
-            reportStartFailure(source, error.getClass().getSimpleName());
-            stopSelf();
-            return START_NOT_STICKY;
+        synchronized (recorderStart) {
+            try {
+                startForeground(1, notification(keyword), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
+            } catch (RuntimeException error) {
+                reportStartFailure(source, error.getClass().getSimpleName());
+                stopSelf();
+                return START_NOT_STICKY;
+            }
+            current = this;
+            active = true;
         }
-        active = true;
         new Thread(() -> capture(source, keyword), "Quest microphone probe").start();
         return START_NOT_STICKY;
     }
@@ -87,24 +98,28 @@ public final class ProbeService extends Service {
         KeywordWindow keywordWindow = new KeywordWindow();
         boolean modelLoaded = false;
         try {
-            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                throw new SecurityException("Microphone permission is required");
-            }
+            if (stopped) return;
             if (keyword) {
                 detector = new KeywordDetector(this);
                 modelLoaded = true;
             }
-            int minBuffer = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT);
-            if (minBuffer <= 0) throw new IllegalStateException("PCM format unavailable");
-            recorder = new AudioRecord.Builder().setAudioSource(source)
-                    .setAudioFormat(new AudioFormat.Builder().setSampleRate(RATE)
-                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                            .setChannelMask(AudioFormat.CHANNEL_IN_MONO).build())
-                    .setBufferSizeInBytes(Math.max(minBuffer, RATE / 5)).build();
-            recorder.startRecording();
-            if (recorder.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
-                throw new IllegalStateException("Recorder did not start");
+            synchronized (recorderStart) {
+                if (stopped) return;
+                if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                    throw new SecurityException("Microphone permission is required");
+                }
+                int minBuffer = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT);
+                if (minBuffer <= 0) throw new IllegalStateException("PCM format unavailable");
+                recorder = new AudioRecord.Builder().setAudioSource(source)
+                        .setAudioFormat(new AudioFormat.Builder().setSampleRate(RATE)
+                                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                .setChannelMask(AudioFormat.CHANNEL_IN_MONO).build())
+                        .setBufferSizeInBytes(Math.max(minBuffer, RATE / 5)).build();
+                recorder.startRecording();
+                if (recorder.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
+                    throw new IllegalStateException("Recorder did not start");
+                }
             }
             short[] pcm = new short[960];
             AudioTimestamp timestamp = new AudioTimestamp();
@@ -165,7 +180,12 @@ public final class ProbeService extends Service {
                     SystemClock.elapsedRealtime() - started, firstFrame, lastFrame, focused, background, modelLoaded, errorName);
             stopForeground(STOP_FOREGROUND_REMOVE);
             stopSelf();
-            active = false;
+            synchronized (recorderStart) {
+                if (current == this) {
+                    current = null;
+                    active = false;
+                }
+            }
         }
     }
 
@@ -187,7 +207,9 @@ public final class ProbeService extends Service {
     }
 
     @Override public void onDestroy() {
-        stopped = true;
+        synchronized (recorderStart) {
+            stopped = true;
+        }
         super.onDestroy();
     }
     @Override public IBinder onBind(Intent intent) { return null; }

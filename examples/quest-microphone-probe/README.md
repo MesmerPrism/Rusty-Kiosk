@@ -26,7 +26,8 @@ python examples/quest-microphone-probe/probe_cli.py --serial <hardware-serial> s
 ```
 
 For Wi-Fi ADB, supply the already-connected `--transport <ip:port>` before the
-command. Start waits for the probe activity to gain Android window focus. If a
+command. The CLI pins the endpoint's current ADB transport ID. Start waits for
+the probe activity to gain Android window focus. If a
 Horizon surface prevents that, the arm expires after 15 seconds. The command's
 dispatch receipt precedes app runtime evidence. Select `start voice` to test
 Android's `VOICE_RECOGNITION` input.
@@ -46,7 +47,7 @@ and nonzero samples while Meta's VR focus service identified VR Animation Player
 as the immersive app and listed it as rendering. The 16-second runs delivered
 581,760 and 578,880 unsilenced samples after the probe lost Android window focus,
 respectively. This tested quiet-room input without a competing microphone user.
-Speech recognition, voice chat contention and long sessions still need trials.
+Voice chat contention and longer sessions still need trials.
 
 ## Offline keyword test
 
@@ -77,7 +78,11 @@ python examples/quest-microphone-probe/probe_cli.py --serial <hardware-serial> s
 
 On Quest 2, the synthetic self-test passed with one positive match and zero
 negative matches. A separate 45-second live run received unsilenced input during
-VR Animation Player and reported zero detections in the quiet room.
+VR Animation Player and reported zero detections in the quiet room. A later
+attended test registered one spoken match with the probe visible, and one in a
+fresh run while VR Animation Player held immersive focus and was rendering.
+Android reported no silenced reads in either attended run. The detector
+reported an event; the test was scoped to detection and service cleanup.
 
 The self-test must report one detection for the synthetic **“Hello world”** and
 zero for **“The elevator is ready.”** The live test is separate.
@@ -95,7 +100,9 @@ zero for **“The elevator is ready.”** The live test is separate.
 
 The model and runtime are fetched into ignored local staging and pinned by
 SHA-256. The APK, model files and synthetic audio are developer test artifacts.
-The model is identified as Apache 2.0 in the upstream model archive.
+The model is identified as Apache 2.0 in the upstream model archive. This
+repository distributes source for the keyword variant. Review the exact
+native runtime notices and model distribution terms before shipping its APK.
 [sherpa-onnx keyword documentation](https://k2-fsa.github.io/sherpa/onnx/kws/index.html) ·
 [Runtime release](https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.2) ·
 [ONNX Runtime license](https://github.com/Microsoft/onnxruntime/blob/main/LICENSE)

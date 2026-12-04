@@ -19,8 +19,27 @@ def run(argv):
     return result.stdout.strip()
 
 
+def resolve_transport(rows, endpoint):
+    devices = [line.split() for line in rows.splitlines() if line.strip()]
+    matches = [row for row in devices if row[0] == endpoint]
+    if len(matches) != 1 or matches[0][1:2] != ["device"]:
+        raise RuntimeError("The ADB endpoint is absent, offline, or ambiguous")
+    ids = [field.partition(":")[2] for field in matches[0][2:] if field.startswith("transport_id:")]
+    if (len(ids) != 1 or not re.fullmatch(r"[1-9][0-9]{0,19}", ids[0])
+            or int(ids[0]) > (1 << 64) - 1):
+        raise RuntimeError("The ADB endpoint has no valid transport ID")
+    marker = f"transport_id:{ids[0]}"
+    if sum(row[2:].count(marker) for row in devices) != 1:
+        raise RuntimeError("The ADB transport ID is ambiguous")
+    return ids[0]
+
+
 def execute(args):
-    transport = [args.adb, "-s", args.transport or args.serial]
+    if args.transport and args.transport != args.serial:
+        rows = run([args.adb, "devices", "-l"])
+        transport = [args.adb, "-t", resolve_transport(rows, args.transport)]
+    else:
+        transport = [args.adb, "-s", args.serial]
     if run(transport + ["shell", "getprop", "ro.serialno"]) != args.serial:
         raise RuntimeError("The ADB transport does not match the requested headset")
     installed = run(transport + ["shell", "pm", "path", PACKAGE])

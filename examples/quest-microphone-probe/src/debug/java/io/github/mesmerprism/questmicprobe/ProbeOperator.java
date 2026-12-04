@@ -2,7 +2,6 @@ package io.github.mesmerprism.questmicprobe;
 
 import android.content.ContentProvider;
 import android.content.ContentValues;
-import android.content.Intent;
 import android.database.Cursor;
 import android.media.MediaRecorder;
 import android.net.Uri;
@@ -36,7 +35,7 @@ public final class ProbeOperator extends ContentProvider {
                 result.putString("receipt", KeywordSelfTest.receipt);
                 break;
             case "stop":
-                result.putBoolean("stopRequested", getContext().stopService(new Intent(getContext(), ProbeService.class)));
+                result.putBoolean("stopRequested", ProbeActivity.stop(getContext()));
                 break;
             case "status":
                 result.putString("receipt", ProbeService.receipt);
