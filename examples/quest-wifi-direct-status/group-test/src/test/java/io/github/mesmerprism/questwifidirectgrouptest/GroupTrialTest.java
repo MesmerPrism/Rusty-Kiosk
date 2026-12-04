@@ -31,4 +31,19 @@ public final class GroupTrialTest {
     trial.creationRejected = true;
     assertTrue(trial.canVerifyClear());
   }
+
+  @Test public void anotherActivityCannotEnterOrReleaseAnUnsettledProcessTrial() {
+    GroupTrial first = new GroupTrial("0123456789abcdef");
+    GroupTrial intruder = new GroupTrial("0123456789abc001");
+    assertTrue(first.claimProcess());
+    try {
+      first.releaseProcess(false);
+      intruder.releaseProcess(true);
+      assertFalse(intruder.claimProcess());
+    } finally {
+      first.releaseProcess(true);
+    }
+    assertTrue(intruder.claimProcess());
+    intruder.releaseProcess(true);
+  }
 }

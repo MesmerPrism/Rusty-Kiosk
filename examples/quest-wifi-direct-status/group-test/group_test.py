@@ -7,12 +7,15 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import subprocess
+from tempfile import TemporaryDirectory
 import time
 
 PACKAGE = "io.github.mesmerprism.questwifidirectgrouptest"
 SCHEMA = "quest-helper.wifi-direct-group-test.v1"
 TAG = "QuestWifiDirectGroupTest"
+PRIMARY_USER = "0"
 
 
 def exact_device_online(devices, serial):
@@ -55,6 +58,17 @@ def has_direct_ipv4(raw):
                for line in raw.splitlines())
 
 
+def nearby_granted_for_primary(raw):
+    profile = re.findall(r"^[ \t]*User 0:([^\r\n]*)(.*?)(?=^[ \t]*User \d+:|\Z)",
+                         raw, re.MULTILINE | re.DOTALL)
+    if len(profile) != 1:
+        return False
+    header, body = profile[0]
+    return bool(re.search(r"\binstalled=true\b", header) and re.search(
+        r"^[ \t]*android\.permission\.NEARBY_WIFI_DEVICES: granted=true\b", body, re.MULTILINE,
+    ))
+
+
 def command(*args, timeout=8, check=True):
     result = subprocess.run(
         list(map(str, args)), text=True, capture_output=True, encoding="utf-8", errors="replace",
@@ -77,6 +91,10 @@ class Device:
     def shell(self, *args):
         return self.run("shell", *args).stdout.strip()
 
+    def require_primary_user(self):
+        if self.shell("am", "get-current-user") != PRIMARY_USER:
+            raise RuntimeError("The headset must be running under primary Android user 0")
+
     def verify_usb(self):
         # Windows platform-tools may report "unknown" for a real USB transport.
         # An independently matched, currently present Meta USB parent is mandatory.
@@ -94,6 +112,7 @@ class Device:
         boot = self.shell("cat", "/proc/sys/kernel/random/boot_id")
         if not re.fullmatch(r"[a-f\d-]{36}", boot):
             raise RuntimeError("The headset did not report a valid boot identity")
+        self.require_primary_user()
         return boot
 
     def ssid(self):
@@ -119,27 +138,43 @@ class Device:
 
 
 def install(device, args, receipt):
-    with args.apk.open("rb") as stream:
-        digest = hashlib.file_digest(stream, "sha256").hexdigest()
-    inspection = json.loads(command(args.qfm, "apk", "inspect", "--file", args.apk, "--json", timeout=30).stdout)
-    if digest != args.apk_sha256 or digest != inspection["Sha256"].lower() or inspection["Identity"]["PackageName"] != PACKAGE:
-        raise RuntimeError("The isolated APK did not match the pinned digest and package")
+    def primary_package_paths():
+        return device.run("shell", "pm", "path", "--user", PRIMARY_USER, PACKAGE, check=False).stdout.splitlines()
 
-    paths = device.run("shell", "pm", "path", PACKAGE, check=False).stdout.splitlines()
-    if not paths:
-        result = command(args.qfm, "apk", "install", "--serial", device.serial, "--file", args.apk,
-                         "--no-replace", "--grant-runtime-permissions", "--json", timeout=60, check=False)
-        receipt["qfm_install_exit"] = result.returncode
-        paths = device.run("shell", "pm", "path", PACKAGE, check=False).stdout.splitlines()
+    with TemporaryDirectory(prefix="quest-direct-apk-", dir=args.receipt.parent) as stage_dir:
+        staged = Path(stage_dir) / "base.apk"
+        with args.apk.open("rb") as source, staged.open("xb") as destination:
+            shutil.copyfileobj(source, destination)
+        with staged.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        if digest != args.apk_sha256:
+            raise RuntimeError("The staged APK did not match the pinned digest")
+        inspection = json.loads(command(args.qfm, "apk", "inspect", "--file", staged,
+                                        "--adb", device.adb, "--json", timeout=30).stdout)
+        identity = inspection["Identity"]
+        if (digest != inspection["Sha256"].lower() or identity["PackageName"] != PACKAGE
+                or "SplitName" not in identity or identity["SplitName"] not in (None, "")):
+            raise RuntimeError("The inspected APK did not match the pinned base package")
+        device.require_primary_user()
+        paths = primary_package_paths()
+        if not paths:
+            with staged.open("rb") as stream:
+                if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
+                    raise RuntimeError("The staged APK changed after inspection")
+            device.require_primary_user()
+            result = command(args.qfm, "apk", "install", "--serial", device.serial, "--file", staged,
+                             "--adb", device.adb, "--no-replace", "--grant-runtime-permissions",
+                             "--json", timeout=60, check=False)
+            receipt["qfm_install_exit"] = result.returncode
+            paths = primary_package_paths()
     if len(paths) != 1 or not re.fullmatch(r"package:/data/app/[\w~=-]+/[\w.~=-]+/base\.apk", paths[0]):
         raise RuntimeError("Expected one installed base APK for the selected package")
     installed = device.shell("sha256sum", paths[0].removeprefix("package:")).split()
     if not installed or installed[0].lower() != digest:
         raise RuntimeError("Installed APK differs from the inspected APK")
     receipt["installed_apk_sha256"] = installed[0].lower()
-    perms = device.shell("dumpsys", "package", PACKAGE)
-    if not re.search(r"android\.permission\.NEARBY_WIFI_DEVICES: granted=true\b", perms):
-        raise RuntimeError("Nearby Devices grant for the fixture was not observed")
+    if not nearby_granted_for_primary(device.shell("dumpsys", "package", PACKAGE)):
+        raise RuntimeError("Nearby Devices grant for the fixture was not observed under user 0")
 
 
 def save_receipt(path, receipt):
@@ -159,7 +194,7 @@ def exercise(device, args, receipt, boot, ssid):
     receipt["dispatch_attempted"] = True
     save_receipt(args.receipt, receipt)
     try:
-        launch = device.run("shell", "am", "start", "-W", "-n", PACKAGE + "/.GroupActivity",
+        launch = device.run("shell", "am", "start", "--user", PRIMARY_USER, "-W", "-n", PACKAGE + "/.GroupActivity",
                             "--es", "run_id", receipt["run_id"], "--es", "band", args.band,
                             timeout=12, check=False)
         receipt["launch_confirmed"] = launch.returncode == 0 and "Status: ok" in launch.stdout
@@ -198,7 +233,7 @@ def exercise(device, args, receipt, boot, ssid):
                               or (terminal.get("creation_dispatched") is False
                                   and terminal["terminal"] in ("returned", "not_open")))
     if app_clear and receipt["system_group_clear_after"] and receipt["system_direct_ipv4_clear_after"]:
-        device.shell("am", "force-stop", "--user", "0", PACKAGE)
+        device.shell("am", "force-stop", "--user", PRIMARY_USER, PACKAGE)
         receipt["fixture_stopped"] = not device.run("shell", "pidof", PACKAGE, check=False).stdout.strip()
         receipt["cleanup_verified"] = receipt["fixture_stopped"]
 
@@ -236,7 +271,10 @@ def main():
                          or not re.fullmatch(r"[a-f\d]{64}", args.apk_sha256 or "")):
         parser.error("--execute requires --apk, --apk-sha256, --qfm, --agent-board and --receipt")
 
-    device = Device(args.adb, args.usb_serial, args.pwsh)
+    adb = shutil.which(args.adb)
+    if not adb:
+        parser.error("The selected ADB executable was not found")
+    device = Device(adb, args.usb_serial, args.pwsh)
     receipt = {"schema": SCHEMA, "run_id": secrets.token_hex(8), "band_requested": args.band,
                "expected_frequency_mhz": args.expected_frequency_mhz, "dispatch_attempted": False}
     lease = None

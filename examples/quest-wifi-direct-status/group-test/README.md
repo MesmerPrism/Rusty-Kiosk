@@ -9,11 +9,15 @@ The fixture checks both app group and connection status before it requests
 creation. A per-run group name identifies its temporary group, and its
 passphrase stays inside the app. It reports formation only after reading an
 exact local-owned group and formed connection. It holds that group for 12
-seconds. Cleanup removes only that exact local-owned group and confirms the
-group and connection are clear. A bounded cleanup timeout retains a pending
-result. The host checks the same saved router before, during, and after the
-trial. It checks system P2P state while the group is active and both group
-state and Direct IPv4 route clearance afterward.
+seconds. Cleanup checks the exact local-owned group before asking Android to
+remove its current group, then confirms the group and connection are clear.
+Android's removal API takes no group identity, so the read and removal are
+separate operations. Keep the headset exclusive to this test and close any
+other P2P controls or apps that could change group state. The fixture admits
+one trial per process and retains admission while cleanup is unresolved.
+The host checks the saved router before, during, and after the trial. It
+checks system P2P state while the group is active and both group state and
+Direct IPv4 route clearance afterward.
 
 ## Build and host checks
 
@@ -27,9 +31,12 @@ python -B -m unittest discover -s examples/quest-wifi-direct-status/group-test
 The debug APK is under `group-test/build/outputs/apk/debug/`. Its activity
 requires the caller to hold Android's `DUMP` permission. This fixture uses
 the public Wi-Fi Direct API and declares the Nearby Devices runtime
-permission. The supplied runner uses inspected installation without package
-replacement and checks the installed APK digest and Nearby Devices grant
-before dispatch. The active package is for attended developer sideload only.
+permission. The runner inspects and installs the same private, digest-pinned
+base APK copy through the selected ADB executable. An installed fixture with
+a different digest requires a separate inspected uninstall. The runner checks
+the current primary Android user (0), installed APK digest, and Nearby Devices
+grant for user 0 before dispatch. The package is for attended developer
+sideload only.
 
 ## Run on one Quest
 
@@ -67,5 +74,19 @@ agreement, streaming, and router-disconnect cleanup are separate tests.
 
 The debug build and host tests passed. The runner was also exercised against
 the current Wi-Fi-only Quest 2 and refused dispatch because there was no
-authorized USB route. Active group formation and cleanup remain for the
-attended run.
+authorized USB route.
+
+An attended USB trial of the preceding APK on one Quest 2 passed in all three
+modes. The app and system reported the same frequency for each group.
+
+| Requested band | Observed Direct frequency |
+| --- | --- |
+| Automatic | 2412 MHz |
+| 2.4 GHz | 2437 MHz |
+| 5 GHz | 5805 MHz |
+
+The same router stayed associated during and after each run. Each temporary
+group and Direct IPv4 route cleared and the fixture stopped. A later idle
+check also confirmed the original Wi-Fi ADB route still responded. This
+qualifies single-device group ownership and cleanup. Peer discovery and
+streaming need a separate bilateral trial.

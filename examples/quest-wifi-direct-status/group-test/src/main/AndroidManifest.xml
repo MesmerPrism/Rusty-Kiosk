@@ -9,7 +9,7 @@
     <application android:allowBackup="false" android:label="Quest Wi-Fi Direct Group Test"
         android:theme="@android:style/Theme.Material.NoActionBar">
         <meta-data android:name="com.oculus.supportedDevices" android:value="quest2|questpro|quest3|quest3s" />
-        <activity android:name=".GroupActivity" android:exported="true"
+        <activity android:name=".GroupActivity" android:exported="true" android:launchMode="singleTask"
             android:permission="android.permission.DUMP" />
     </application>
 </manifest>

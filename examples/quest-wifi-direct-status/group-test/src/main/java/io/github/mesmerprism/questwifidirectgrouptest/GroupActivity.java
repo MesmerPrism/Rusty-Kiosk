@@ -52,6 +52,10 @@ public final class GroupActivity extends Activity {
       return;
     }
     trial = new GroupTrial(run);
+    if (!trial.claimProcess()) {
+      finishTrial("process_trial_busy", false);
+      return;
+    }
     manager = getSystemService(WifiP2pManager.class);
     if (manager == null || !getPackageManager().hasSystemFeature(PackageManager.FEATURE_WIFI_DIRECT)
         || checkSelfPermission(Manifest.permission.NEARBY_WIFI_DEVICES) != PackageManager.PERMISSION_GRANTED) {
@@ -229,6 +233,9 @@ public final class GroupActivity extends Activity {
       } finally {
         channel = null;
       }
+    }
+    if (trial != null) {
+      trial.releaseProcess(!"failed".equals(channelClose) && (clear || !trial.creationDispatched));
     }
     publish(status, null, channelClose + (clear ? "_group_clear" : ""));
   }
