@@ -119,6 +119,14 @@ imported boot, approval, shell, and watchdog observations without dispatching a
 headset command. Keep those observations distinct from the ordinary Bluetooth
 companion's session state.
 
+## Check Wi-Fi Direct availability
+
+The [Wi-Fi Direct status example](quest-wifi-direct-status/README.md) opens a
+bounded Android Wi-Fi Direct channel, reads P2P state and group/connection
+status, then closes the channel. This check is suitable for a headset whose
+only control connection is Wi-Fi ADB. Use a separate control route for active
+group formation or router-disconnect trials.
+
 ## Verify the desktop baseline
 
 Run these checks from separate clean checkouts of the documented source
